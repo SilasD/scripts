@@ -13,16 +13,18 @@ local validArgs = utils.invert({
     'help'
 })
 
--- Functions
-
--- @param item df.item
--- @return string
+---@nodiscard
+---@param item df.item
+---@return string
 local function item_description(item)
     return "item #" .. item.id .. " '" .. dfhack.df2console(dfhack.items.getDescription(item, 0, true)) .. "'"
 end
 
--- @param item df.item
--- @return df.coord|nil
+---@alias coord {x:integer, y:integer, z:integer}|df.coord
+
+---@nodiscard
+---@param item df.item
+---@return coord?
 local function get_visible_item_pos(item)
     local x, y, z = dfhack.items.getPosition(item)
     if not x or not y or not z then
@@ -34,8 +36,9 @@ local function get_visible_item_pos(item)
     end
 end
 
--- @param unit df.unit
--- @return df.squad_position|nil
+---@nodiscard
+---@param unit df.unit
+---@return df.squad_position?
 local function get_squad_position(unit)
     local squad = df.squad.find(unit.military.squad_id)
     if not squad then
@@ -55,9 +58,11 @@ local function get_squad_position(unit)
     end
 end
 
--- @param unit df.unit
--- @param item df.item
--- @return number[] list of body part ids
+---returns a list of body parts (by index) that can wear a piece of armor.
+---@nodiscard
+---@param unit df.unit
+---@param item df.item
+---@return integer[]  # list of indices into caste(unit).body_info.body_parts
 local function bodyparts_that_can_wear(unit, item)
     local bodyparts = {}
     local unitparts = dfhack.units.getCasteRaw(unit).body_info.body_parts
@@ -81,15 +86,15 @@ local function bodyparts_that_can_wear(unit, item)
     return bodyparts
 end
 
--- @param unit_name string
--- @param labor_name string
+---@param unit_name string
+---@param labor_name string
 local function print_bad_labor(unit_name, labor_name)
     return print("WARNING: Unit " .. unit_name .. " has the " .. labor_name ..
         " labor enabled, which conflicts with military uniforms.")
 end
 
--- @param squad_position df.squad_position
--- @param item_id number
+---@param squad_position df.squad_position
+---@param item_id integer  # df.item.id, but we can't declare a type's field for some reason.
 local function remove_item_from_position(squad_position, item_id)
     utils.erase_sorted(squad_position.equipment.assigned_items, item_id)
     for _, uniform_slot_specs in ipairs(squad_position.equipment.uniform) do
@@ -110,8 +115,10 @@ local function remove_item_from_position(squad_position, item_id)
     end
 end
 
--- Will figure out which items need to be moved to the floor, returns an item_id:item map
---   and a flag that indicates whether a separator line needs to be printed
+---Will figure out which items need to be moved to the floor, returns an item_id:item map
+---  and a flag that indicates whether a separator line needs to be printed
+---@unit df.unit
+---@args table<string, string|string[]>
 local function process(unit, args)
     local silent = args.all -- Don't print details if we're iterating through all dwarves
     local unit_name = dfhack.df2console(dfhack.units.getReadableName(unit))
@@ -270,6 +277,8 @@ local function process(unit, args)
     return to_drop, printed
 end
 
+---@param item_list df.item[]
+---@param printed boolean
 local function do_drop(item_list, printed)
     if not item_list then
         return
@@ -298,9 +307,8 @@ local function do_drop(item_list, printed)
     end
 end
 
+---@param args table<string, string|string[]>
 local function main(args)
-    args = utils.processArgs(args, validArgs)
-
     if args.help then
         print(dfhack.script_help())
         return
@@ -440,4 +448,4 @@ if dfhack_flags.module then
     return
 end
 
-main({...})
+main(utils.processArgs({...}, validArgs))
