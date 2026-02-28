@@ -29,7 +29,7 @@ local validArgs = utils.invert({
 ---@param item df.item
 ---@return string
 local function item_description(item)
-    return string.format("item #%d '%s'", item.id, dfhack.df2console(dfhack.items.getDescription(item, 0, true)))
+    return string.format("item #%d '%s'", item.id, dfhack.items.getDescription(item, 0, true))
 end
 
 ---@nodiscard
@@ -59,7 +59,7 @@ local function get_squad_position(unit)
         logf("WARNING: unit %s is a member of a squad from another site!\n" ..
             "This may be preventing them from doing any useful work.\n" ..
             "You can fix this by assigning them to a local squad and then unassigning them.",
-            dfhack.df2console(dfhack.units.getReadableName(unit)))
+            dfhack.units.getReadableName(unit))
         return
     end
 
@@ -133,7 +133,7 @@ end
 ---@return boolean
 local function process(unit, args)
     local silent = args.all -- Don't print details if we're iterating through all dwarves
-    local unit_name = dfhack.df2console(dfhack.units.getReadableName(unit))
+    local unit_name = dfhack.units.getReadableName(unit)
     local printed = false
 
     if not silent then
