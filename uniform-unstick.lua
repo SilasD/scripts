@@ -5,6 +5,18 @@ local overlay = require('plugins.overlay')
 local utils = require('utils')
 local widgets = require('gui.widgets')
 
+-- TODO the plan is to capture this logging for an overview and a detailed report.
+-- TODO maybe we want the detailed log and a global table for stat-tracking,
+--   then produce an overview/report from the collected stats?
+--   then the user can drill down for details.
+local function dlog(...)    print(...); end                         -- detailed logging
+local function dlogf(...)   dlog(string.format(...)); end           --   same, but like printf
+local function log(...)     print(...); end                         -- overview logging
+local function logf(...)    log(string.format(...)); end
+-- TODO it would be nice to have errors logged in red in the overview log.  possible?
+local function errlog(...)  log(...); dfhack.printerr(...); end    -- error logging & dfhack.printerr()
+local function errlogf(...) dlog(string.format(...)); end
+
 local validArgs = utils.invert({
     'all',
     'drop',
@@ -17,14 +29,12 @@ local validArgs = utils.invert({
 ---@param item df.item
 ---@return string
 local function item_description(item)
-    return "item #" .. item.id .. " '" .. dfhack.df2console(dfhack.items.getDescription(item, 0, true)) .. "'"
+    return string.format("item #%d '%s'", item.id, dfhack.df2console(dfhack.items.getDescription(item, 0, true)))
 end
-
----@alias coord {x:integer, y:integer, z:integer}|df.coord
 
 ---@nodiscard
 ---@param item df.item
----@return coord?
+---@return df.coord?
 local function get_visible_item_pos(item)
     local x, y, z = dfhack.items.getPosition(item)
     if not x or not y or not z then
@@ -46,10 +56,10 @@ local function get_squad_position(unit)
     end
 
     if squad.entity_id ~= df.global.plotinfo.group_id then
-        print("WARNING: Unit " .. dfhack.df2console(dfhack.units.getReadableName(unit)) .. " is a member of a squad from another site!" ..
-            " This may be preventing them from doing any useful work." ..
-            " You can fix this by assigning them to a local squad and then unassigning them.")
-        print()
+        logf("WARNING: unit %s is a member of a squad from another site!\n" ..
+            "This may be preventing them from doing any useful work.\n" ..
+            "You can fix this by assigning them to a local squad and then unassigning them.",
+            dfhack.df2console(dfhack.units.getReadableName(unit)))
         return
     end
 
@@ -89,12 +99,12 @@ end
 ---@param unit_name string
 ---@param labor_name string
 local function print_bad_labor(unit_name, labor_name)
-    return print("WARNING: Unit " .. unit_name .. " has the " .. labor_name ..
-        " labor enabled, which conflicts with military uniforms.")
+    logf("WARNING: unit %s has the %s labor enabled, which conflicts with military uniforms.",
+        unit_name, labor_name)
 end
 
 ---@param squad_position df.squad_position
----@param item_id integer  # df.item.id, but we can't declare a type's field for some reason.
+---@param item_id integer  # df.item.id, but we can't declare a field of a class for some reason.
 local function remove_item_from_position(squad_position, item_id)
     utils.erase_sorted(squad_position.equipment.assigned_items, item_id)
     for _, uniform_slot_specs in ipairs(squad_position.equipment.uniform) do
@@ -115,17 +125,19 @@ local function remove_item_from_position(squad_position, item_id)
     end
 end
 
----Will figure out which items need to be moved to the floor, returns an item_id:item map
+---Will figure out which items need to be moved to the floor, returns an item_id to item map
 ---  and a flag that indicates whether a separator line needs to be printed
 ---@unit df.unit
----@args table<string, string|string[]>
+---@param args table<string, string|string[]>  # as returned by utils.processArgs()
+---@return table<integer, df.item>
+---@return boolean
 local function process(unit, args)
     local silent = args.all -- Don't print details if we're iterating through all dwarves
     local unit_name = dfhack.df2console(dfhack.units.getReadableName(unit))
     local printed = false
 
     if not silent then
-        print("Processing unit " .. unit_name)
+        logf("Processing unit %s", unit_name)
         printed = true
     end
 
@@ -136,10 +148,10 @@ local function process(unit, args)
     local squad_position = get_squad_position(unit)
     if not squad_position then
         if not silent then
-            print(unit_name .. " does not have a military uniform.")
-            print()
+            logf("%s does not have a military uniform.", unit_name)
+            printed = true
         end
-        return
+        return to_drop, printed
     end
 
     if unit.status.labors.MINE then
@@ -194,14 +206,15 @@ local function process(unit, args)
     for item_id, item in pairs(uniform_assigned_items) do
         if not worn_items[item_id] then
             if not silent then
-                print(unit_name .. " is missing an assigned item, " .. item_description(item))
+                dlogf("%s is missing an assigned item, %s", unit_name, item_description(item))
                 printed = true
             end
             if dfhack.items.getGeneralRef(item, df.general_ref_type.UNIT_HOLDER) then
-                print(unit_name .. " cannot equip item: another unit has a claim on " .. item_description(item))
+                dlogf("%s cannot equip item: another unit has a claim on %s", unit_name,
+                    item_description(item))
                 printed = true
                 if args.free then
-                    print("  Removing from uniform")
+                    dlog("  Removing from uniform")
                     uniform_assigned_items[item_id] = nil
                     remove_item_from_position(squad_position, item_id)
                 end
@@ -222,9 +235,11 @@ local function process(unit, args)
         if uniform_assigned_items[assigned_item_id] == nil then
             local item = df.item.find(assigned_item_id)
             if item ~= nil then
-                print(unit_name .. " has an improperly assigned item, " .. item_description(item) .. "; removing it")
+                dlogf("%s has an improperly assigned item, %s; removing it", unit_name,
+                    item_description(item))
             else
-                print(unit_name .. " has a nonexistent item assigned, item # " .. assigned_item_id .. "; removing it")
+                dlogf("%s has a nonexistent item assigned, item # %d; removing it", unit_name,
+                    assigned_item_id)
             end
             printed = true
             squad_position.equipment.assigned_items:erase(i)
@@ -265,7 +280,8 @@ local function process(unit, args)
                 df.item_pantsst, df.item_shoesst }, item._type)
         then
             if uncovered[worn_parts[worn_item_id]] then
-                print(unit_name .. " potentially has " .. item_description(item) .. " blocking a missing uniform item.")
+                dlogf("%s potentially has %s blocking a missing uniform item.", unit_name, 
+                    item_description(item))
                 printed = true
                 if args.drop then
                     to_drop[worn_item_id] = item
@@ -289,25 +305,25 @@ local function do_drop(item_list, printed)
 
         -- only drop if the item is on the map and is being held by a unit.
         if not pos then
-            dfhack.printerr("Could not find drop location for " .. item_description(item))
+            errlogf("Could not find drop location for %s", item_description(item))
         elseif dfhack.items.getHolderUnit(item) == nil then
-            -- dfhack.printerr("Not in inventory: " .. item_description(item))
+            -- errlogf("Not in inventory: %s", item_description(item))
         else
             if dfhack.items.moveToGround(item, pos) then
-                print("Dropped " .. item_description(item))
+                dlogf("Dropped %s", item_description(item))
             else
-                dfhack.printerr("Could not drop " .. item_description(item))
+                errlogf("Could not drop %s", item_description(item))
             end
         end
     end
 
     -- add a spacing line if there was any output
     if printed then
-        print()
+        dlog()
     end
 end
 
----@param args table<string, string|string[]>
+---@param args table<string, string|string[]>  # as returned by utils.processArgs()
 local function main(args)
     if args.help then
         print(dfhack.script_help())
