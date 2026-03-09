@@ -87,15 +87,15 @@ end
 local function item_description(item)
     assert(df.item:is_instance(item) or math.type(item) == "integer")
     ---@type integer
-    local item_id = (math.type(item) == "integer") and item or (item ~= nil) and item.id or -1
-    item = (math.type(item) == "integer") and df.item.find(item) or item
+    local item_id = (math.type(item) == "integer" and item) or (item and df.item.is_instance(item) and item.id) or -1
+    item = (math.type(item) == "integer" and df.item.find(item)) or (item and df.item.is_instance(item) and item) or nil
     ---@cast item -df.item.id
-    if item then
-        -- TODO if an item is named (i.e. flags.artifact), use getReadableDescription() ?  append it?
-        return string.format("item #%d '%s'", item_id, dfhack.items.getDescription(item, 0, true))
-    else
-        return string.format("item #%d '%s'", item_id, "(nonexistent item)")
-    end
+    local desc = string.format("item #%d '%s'", item_id, item and dfhack.items.getDescription(item, 0, true) or "(nonexistent item)")
+    local gref = (item) and (item.flags.artifact) and dfhack.items.getGeneralRef(item, df.general_ref_type.IS_ARTIFACT) or nil
+    local artifact = (gref) and gref:getArtifact() or nil
+    local artname = (artifact) and (' (' .. dfhack.translation.translateName(artifact.name) .. ')') or ''
+    desc = desc .. artname
+    return desc
 end
 
 ---@nodiscard
@@ -111,6 +111,43 @@ local function get_visible_item_pos(item)
         return xyz2pos(x, y, z)
     end
 end
+
+--- map item ids to a list of unit ids.  the unit id list is roughly sorted by the best position
+---   to keep posession of the item in case of a double-assignment conflict. <br>
+--- this list does not include items in positions without a historical figure assigned. <br>
+--- this list links directly to squad position, so is not valid across ticks.  clear it! <br>
+---   TODO consider how to change that to be safer.
+-- the sorting rules, best to worst:
+--   the hf who is explicitly assigned an item,
+--   the hf who named a weapon/shield,
+--     (even if not a soldier) (TODO correct?)
+--   any hfs who are attached to a weapon/shield (only if currently a soldier)
+--     (sorted by lowest squad up, lowest position up)
+--   then all other hfs who are assigned it, lowest squad up, lowest position up.
+---@type table<df.item.id, df.squad_position[]>
+Uitems = {}
+
+--- this adds data to the *global variable* Uitems
+---@param pos df.squad_position
+local function gather_uniform_items(pos)
+    --?local count
+    local eq = pos.equipment
+    for key,slot in pairs(eq.uniform) do
+        for k,uniform_spec in ipairs(slot) do
+            for idx,item_id in ipairs(uniform_spec.assigned) do
+                --?count = count + 1
+            end
+        end
+    end
+
+    for _,special_case in ipairs( { "quiver", "backpack", "flask" } ) do
+        local item_id = eq[special_case]
+        if item_id ~= -1 then
+            --?count = count + 1
+        end
+    end
+end
+
 
 --- remove an item id from the relevant `items_assigned.*` subvector,
 ---     and add it to the relevant `items_unassigned.*` subvector. <br>
@@ -128,12 +165,16 @@ local function unasssign_item_id(hf_id, item_id, desc)
 --
 --  TODO maybe: a (probably global variable) list of items to NOT process?
 --      I'm leaning toward a map  item_id : { hf_id, hf_id, hf_id, ... } where the *first* hf_id is the
---      best choice for owner.  (named a weapon/shield, is enamoured with a weapon/shield, or simply
+--      best choice for owner.  (named a weapon/shield, has grown attached to a weapon/shield, or simply
 --      is first in line when processing squad-by-squad, position-by-position.
 --
 --  considerations:
 --    * named items need special processing, which may need to be done elsewhere.
---      (this does not *seem* to be necessary for items a soldier is enamoured with.)
+--      (this does not *seem* to be necessary for items a soldier has grown attached to.)
+--      (note: a named item is an `.artifact` but not an `.artifact_mood`.  the artifact has a single
+--      family claim which is the hf of the soldier that named the artifact.
+--    * for both the named item case and the predecessor "has grown attached to" case, the soldier's
+--      `.used_items` (a sorted vector) contains the item, with `.flags.has_grown_attached`.
 --    * double-assigned items should remain allocated.
 --      (in this case, should the 'assignment count' of the double-assigned item be decremented?)
 --      (in particular, I can easily see it happen that an item might have a valid assignment and
@@ -152,7 +193,7 @@ local function unasssign_item_id(hf_id, item_id, desc)
     if item then
         ---@type string
         local key = df.item_type[item:getType()]
-        --  hack: when a soldier becomes enamoured with a weapon or shield, or the soldier actually
+        --  hack: when a soldier grows attached to a weapon or shield, or the soldier actually
         --      names the item, it can be forbidden (but it doesn't always happen).
         --      we'll brute-force this case instead of checking forbidden but in hf's inventory vs.
         --      forbidden and in another unit's inventory vs. forbidden and not in any unit's inventory.
@@ -175,7 +216,7 @@ local function unasssign_item_id(hf_id, item_id, desc)
         --      build items.  for DFHack, the entomb script can create this state.)
         --  * TODO other item flags.  start with
             --   "items that have any of dump, forbid, garbage_collect, hostile, on_fire, rotten, trader, in_building, construction, owned, removed, encased, or spider_web are excluded"
-            -- forbid should be removed from this set.  so should dump, probably.  in_building might allow cheesing removing enamoured/named items.  important?
+            -- forbid should be removed from this set.  so should dump, probably.  in_building might allow cheesing removing attached-to/named items.  important?
         --  * DONE if the item was named by a soldier, it should not be in unassigned.
         --      it can be in assigned if it's still part of the soldier's uniform.
         --     (I believe that's true even if the soldier is dead.)
@@ -435,7 +476,7 @@ local function purge_equipment_from_all_squads_unoccupied_positions()
     return total, purged_ids
 end
 
----[=[  TODO this is temp for testing.
+--[=[  TODO this is temp for testing.
 do
 local a, b = purge_equipment_from_all_squads_unoccupied_positions()
 print("purged", a, "equipment items", '#', #b, 'id list:')
